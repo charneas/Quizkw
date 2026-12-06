@@ -445,8 +445,12 @@ export interface BlindtestAnswerResultPayload {
   restored?: boolean
 }
 
+/** Ce que chaque joueur a trouvé sur la chanson en cours (absent : rien). */
+export type BlindtestFoundByPlayer = Record<string, BlindtestFoundElement[]>
+
 export interface BlindtestScoresUpdatedPayload {
   scores: Record<string, number>
+  found?: BlindtestFoundByPlayer
 }
 
 export interface BlindtestRoundVoidedPayload {
@@ -464,6 +468,7 @@ export interface BlindtestClassicRevealPayload {
   artist: string
   deltas: Record<string, number>
   scores: Record<string, number>
+  found?: BlindtestFoundByPlayer
 }
 
 export interface BlindtestPreset {

@@ -477,6 +477,33 @@ class TestRound:
         finally:
             ws.__exit__(None, None, None)
 
+    def test_everyone_sees_what_each_player_found(self, client, preset, engine, monkeypatch):
+        # Plusieurs échanges dans le même round : la seconde des autres tests
+        # ne suffit pas.
+        monkeypatch.setattr(main_blindtest, "ROUND_GUESS_SECONDS", 4)
+        code = _create_classic(client)
+        alice = _join(client, code, "Alice")
+        late = None
+        try:
+            _select_preset(client, code, preset)
+            payload = _start(alice)
+            _make_current_answer_known(engine, _game(engine, code)[0])
+
+            _answer(alice, payload["trackId"], SECRET_TITLE)
+            assert _until(alice, "scores_updated")["payload"]["found"] == {"Alice": ["title"]}
+
+            # Un joueur qui arrive en cours de round retrouve les marques.
+            late = _join(client, code, "Carol")
+            assert _until(late, "scores_updated")["payload"]["found"] == {"Alice": ["title"]}
+
+            _answer(alice, payload["trackId"], SECRET_ARTIST)
+            assert _until(alice, "scores_updated")["payload"]["found"] == {"Alice": ["artist", "title"]}
+            assert _until(alice, "reveal")["payload"]["found"] == {"Alice": ["artist", "title"]}
+        finally:
+            for ws in (late, alice):
+                if ws is not None:
+                    ws.__exit__(None, None, None)
+
     def test_title_alone_at_15s_gains_60(self, client, preset, engine):
         code = _create_classic(client)
         ws = _join(client, code, "Alice")

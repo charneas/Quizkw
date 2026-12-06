@@ -242,6 +242,20 @@ describe('BlindTestLobby — round classique', () => {
     expect(screen.getByText('160')).toBeInTheDocument()
   })
 
+  it('marque au classement ce que chaque joueur a trouvé, et repart à vide au round suivant', () => {
+    joinAs('Bob')
+    startRound(7)
+    act(() =>
+      socketMock.handlers.onScoresUpdated?.({ scores: { Alice: 160 }, found: { Alice: ['artist', 'title'] } })
+    )
+
+    expect(screen.getByRole('img', { name: 'Titre et Artiste trouvés' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Rien trouvé' })).toBeInTheDocument()
+
+    startRound(8)
+    expect(screen.getAllByRole('img', { name: 'Rien trouvé' })).toHaveLength(2)
+  })
+
   it('compte à rebours depuis le temps déjà écoulé pour un joignant', () => {
     joinAs('Bob')
     act(() => socketMock.handlers.onGameState?.(state({ phase: 'round_started' })))
@@ -308,6 +322,15 @@ describe('BlindTestLobby — reveal classique', () => {
     expect(screen.queryByText('One More Time')).not.toBeInTheDocument()
   })
 
+  it('montre au reveal ce que chacun avait trouvé', () => {
+    joinAs('Alice')
+    startRound(7)
+    act(() => socketMock.handlers.onReveal?.({ ...reveal, found: { Alice: ['artist'] } }))
+
+    expect(screen.getByRole('img', { name: 'Artiste trouvé' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Rien trouvé' })).toBeInTheDocument()
+  })
+
   it('revient au lobby classique après Rejouer', () => {
     joinAs('Alice')
     startRound(7)
@@ -315,6 +338,32 @@ describe('BlindTestLobby — reveal classique', () => {
     act(() => socketMock.handlers.onGameState?.(state({ phase: 'lobby' })))
 
     expect(screen.queryByText('One More Time')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Démarrer la partie' })).toBeInTheDocument()
+  })
+
+  it('survit à Rejouer quand le lecteur YouTube a remplacé son conteneur par un iframe', () => {
+    // L'API IFrame remplace le noeud qu'on lui donne par son iframe : si ce
+    // noeud est celui de React, le retour au lobby insérait un élément avant un
+    // noeud sorti du DOM (NotFoundError, écran "erreur inattendue").
+    vi.mocked(createReusablePlayer).mockImplementationOnce((containerId: string) => ({
+      play: vi.fn(() => {
+        const node = document.getElementById(containerId)
+        if (node && node.tagName !== 'IFRAME') {
+          const iframe = document.createElement('iframe')
+          iframe.id = containerId
+          node.replaceWith(iframe)
+        }
+      }),
+      stop: vi.fn(),
+      setVolume: vi.fn(),
+      destroy: vi.fn(),
+    }))
+    joinAs('Alice')
+    startRound(7)
+    act(() => socketMock.handlers.onReveal?.(reveal))
+    act(() => socketMock.handlers.onGameState?.(state({ phase: 'ended', final_scores: { Alice: 160 } })))
+    act(() => socketMock.handlers.onGameState?.(state({ phase: 'lobby' })))
+
     expect(screen.getByRole('button', { name: 'Démarrer la partie' })).toBeInTheDocument()
   })
 })

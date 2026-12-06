@@ -1,10 +1,13 @@
+import type { ReactNode } from 'react'
 import type { Team } from '../types'
 
 interface ScoreboardProps {
   teams: Team[]
+  // Marques affichées après le nom (blind test classique : titre/artiste trouvés).
+  renderBadges?: (team: Team) => ReactNode
 }
 
-function Scoreboard({ teams }: ScoreboardProps) {
+function Scoreboard({ teams, renderBadges }: ScoreboardProps) {
   // Trier par score décroissant pour l'affichage
   const sortedTeams = [...teams].sort((a, b) => b.score - a.score)
 
@@ -34,6 +37,7 @@ function Scoreboard({ teams }: ScoreboardProps) {
                 <span className="font-medium text-text">
                   {team.name}
                 </span>
+                {renderBadges?.(team)}
               </div>
               <span className="font-bold text-brand text-lg">
                 {team.score}

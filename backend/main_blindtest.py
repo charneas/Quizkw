@@ -873,6 +873,12 @@ def _classic_round_points(finds: dict) -> int:
     )
 
 
+def _classic_found(current) -> dict:
+    """`{pseudo: ["artist", "title"]}` : ce que chaque joueur a trouvé dans le
+    round en cours, affiché au classement. Jamais ce qu'il fallait répondre."""
+    return {pseudo: sorted(finds) for pseudo, finds in current.finds.items() if finds}
+
+
 def _close_classic_round(game: Game, game_code: str) -> dict:
     """Payload `reveal` classique. Les points sont déjà dans `score_store`,
     ajoutés à chaque découverte : il ne reste qu'à faire apparaître au classement
@@ -887,6 +893,7 @@ def _close_classic_round(game: Game, game_code: str) -> dict:
         "artist": current.reference.artist,
         "deltas": deltas,
         "scores": score_store.snapshot(game.id),
+        "found": _classic_found(current),
     }
 
 
@@ -1320,7 +1327,11 @@ async def _handle_answer_submitted(db: Session, game: Game, pseudo: str, payload
         {"track_id": current.track_id, "added": sorted(added), "found": sorted(finds), "points": gained},
     )
     if added:
-        await connection_manager.broadcast(game_code, "scores_updated", {"scores": score_store.snapshot(game.id)})
+        await connection_manager.broadcast(
+            game_code,
+            "scores_updated",
+            {"scores": score_store.snapshot(game.id), "found": _classic_found(current)},
+        )
 
 
 async def _handle_video_error(db: Session, game: Game, pseudo: str, payload: dict, game_code: str) -> None:
@@ -1379,6 +1390,13 @@ async def _send_classic_round_to_joiner(game: Game, game_code: str, pseudo: str)
             "elapsedSeconds": elapsed,
         },
     )
+    if current.finds:
+        await connection_manager.send_to(
+            game_code,
+            pseudo,
+            "scores_updated",
+            {"scores": score_store.snapshot(game.id), "found": _classic_found(current)},
+        )
     found = sorted(current.found_by(pseudo))
     if found:
         await connection_manager.send_to(

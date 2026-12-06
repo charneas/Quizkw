@@ -8,8 +8,10 @@ import CopyInviteLinkButton from '../components/CopyInviteLinkButton'
 import ClassicLobbyPanel from '../components/ClassicLobbyPanel'
 import ClassicReveal from '../components/ClassicReveal'
 import ClassicRound from '../components/ClassicRound'
+import FoundBadges from '../components/FoundBadges'
 import type {
   BlindtestClassicRevealPayload,
+  BlindtestFoundByPlayer,
   BlindtestFoundElement,
   BlindtestMode,
   BlindtestRevealPayload,
@@ -81,6 +83,9 @@ export default function BlindTestLobby() {
   // visuel, même deux fois de suite.
   const [classicMisses, setClassicMisses] = useState(0)
   const [classicReveal, setClassicReveal] = useState<BlindtestClassicRevealPayload | null>(null)
+  // Ce que chaque joueur a trouvé sur la chanson en cours, affiché au
+  // classement (une lettre par élément) ; vidé à chaque nouveau round.
+  const [classicFoundBy, setClassicFoundBy] = useState<BlindtestFoundByPlayer>({})
   const [roundVoided, setRoundVoided] = useState(false)
   const [startRefused, setStartRefused] = useState<string | null>(null)
   const clearStartRefused = useCallback(() => setStartRefused(null), [])
@@ -286,6 +291,7 @@ export default function BlindTestLobby() {
             elapsedSeconds: payload.elapsedSeconds ?? 0,
           })
           setClassicFound([])
+          setClassicFoundBy({})
           setClassicMisses(0)
           setClassicReveal(null)
           setRoundVoided(false)
@@ -298,9 +304,13 @@ export default function BlindTestLobby() {
           setClassicMisses((count) => count + 1)
         }
       },
-      onScoresUpdated: (payload) => setScores(payload.scores),
+      onScoresUpdated: (payload) => {
+        setScores(payload.scores)
+        if (payload.found) setClassicFoundBy(payload.found)
+      },
       onRoundVoided: (payload) => {
         setScores(payload.scores)
+        setClassicFoundBy({})
         setClassicRound(null)
         setRoundTrack(null)
         setRoundVoided(true)
@@ -409,23 +419,20 @@ export default function BlindTestLobby() {
   // scorés) pour que chaque joueur présent apparaisse, à 0 par défaut.
   // `Scoreboard.tsx` ne lit que `.id`/`.name`/`.score` — les autres champs
   // `Team` sont des valeurs de remplissage sans effet sur le rendu.
-  const liveScoreboard = (
-    <Scoreboard
-      teams={players.map((p) => ({
-        // `Team.id` sert de clé React dans `Scoreboard.tsx` (pas de vrai id
-        // numérique côté blindtest, pas de `Player` DB table). Dérivé du
-        // pseudo (hash stable), pas de l'index dans `players` : `players` vient
-        // de `Object.keys` du dict de connexions côté serveur, dont l'ordre
-        // bouge à chaque (re)connexion — un id basé sur l'index ferait remonter
-        // toute la liste sans raison à chaque reconnexion d'un tiers.
-        id: hashPseudo(p),
-        name: p,
-        score: scores[p] ?? 0,
-        game_session_id: 0,
-        players: [],
-      }))}
-    />
-  )
+  const scoreboardTeams = players.map((p) => ({
+    // `Team.id` sert de clé React dans `Scoreboard.tsx` (pas de vrai id
+    // numérique côté blindtest, pas de `Player` DB table). Dérivé du
+    // pseudo (hash stable), pas de l'index dans `players` : `players` vient
+    // de `Object.keys` du dict de connexions côté serveur, dont l'ordre
+    // bouge à chaque (re)connexion — un id basé sur l'index ferait remonter
+    // toute la liste sans raison à chaque reconnexion d'un tiers.
+    id: hashPseudo(p),
+    name: p,
+    score: scores[p] ?? 0,
+    game_session_id: 0,
+    players: [],
+  }))
+  const liveScoreboard = <Scoreboard teams={scoreboardTeams} />
 
   function renderClassicGame() {
     if (phase === 'next_round') {
@@ -461,7 +468,10 @@ export default function BlindTestLobby() {
             misses={classicMisses}
             onSubmit={(text) => socketRef.current?.sendAnswer(classicRound.trackId, text)}
           />
-          {liveScoreboard}
+          <Scoreboard
+            teams={scoreboardTeams}
+            renderBadges={(team) => <FoundBadges found={classicFoundBy[team.name] ?? []} />}
+          />
         </div>
       )
     }
@@ -516,11 +526,20 @@ export default function BlindTestLobby() {
             disparu (`NotFoundError: Failed to execute 'removeChild'`),
             sans error boundary pour l'amortir. Toujours monté maintenant :
             seul le cycle de vie impératif du lecteur (`createHiddenPlayer`/
-            `destroy`) possède ce noeud, React ne le monte/démonte plus. */}
+            `destroy`) possède ce noeud, React ne le monte/démonte plus.
+
+            Retour utilisateur (2026-12-06, "erreur inattendue" en voulant
+            rejouer) : l'API YouTube REMPLACE le noeud qu'on lui donne par son
+            iframe. Quand ce noeud était celui de React, tout élément inséré
+            avant lui (le titre du lobby au retour par "Rejouer") visait un
+            noeud sorti du DOM : NotFoundError. React ne garde donc que
+            l'enveloppe, toujours en place ; seul l'enfant est remplacé. */}
         <div
-          id={playerContainerId}
+          aria-hidden="true"
           style={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '1px', height: '1px' }}
-        />
+        >
+          <div id={playerContainerId} />
+        </div>
 
         {/* Retour utilisateur (2026-09-14, ajusté 2026-09-14) : "pouvoir
             baisser le son de la page" — inutile sur l'écran de lobby (avant

@@ -1,4 +1,5 @@
 import type { BlindtestClassicRevealPayload } from '../types'
+import FoundBadges from './FoundBadges'
 
 interface ClassicRevealProps {
   reveal: BlindtestClassicRevealPayload
@@ -25,7 +26,10 @@ export default function ClassicReveal({ reveal, myPseudo }: ClassicRevealProps) 
                   playerPseudo === myPseudo ? 'ring-1 ring-brand' : ''
                 }`}
               >
-                <span>{playerPseudo}</span>
+                <span className="flex items-center gap-2">
+                  {playerPseudo}
+                  <FoundBadges found={reveal.found?.[playerPseudo] ?? []} />
+                </span>
                 <span className="flex items-center gap-2">
                   <span className={`animate-fade-in text-sm font-semibold ${delta > 0 ? 'text-success' : 'text-text-muted'}`}>
                     {delta > 0 ? `+${delta}` : delta}
