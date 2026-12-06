@@ -32,8 +32,9 @@ interface YouTubePlayerOptions {
 }
 
 export interface YouTubePlayer {
-  seekTo(seconds: number, allowSeekAhead: boolean): void
   playVideo(): void
+  loadVideoById(options: { videoId: string; startSeconds: number }): void
+  stopVideo(): void
   setVolume(volume: number): void
   destroy(): void
 }
@@ -137,8 +138,10 @@ export function createHiddenPlayer(
           },
           events: {
             onReady: (event) => {
+              // Pas de `seekTo` ici : `playerVars.start` place déjà la lecture
+              // (offsets entiers côté serveur), et un second déplacement
+              // relançait le téléchargement du segment.
               event.target.setVolume(initialVolume)
-              event.target.seekTo(startSeconds, true)
               event.target.playVideo()
               resolve(event.target)
             },
@@ -152,4 +155,84 @@ export function createHiddenPlayer(
         })
       }),
   )
+}
+
+export interface ReusablePlayer {
+  play(videoId: string, startSeconds: number): void
+  stop(): void
+  setVolume(volume: number): void
+  destroy(): void
+}
+
+/**
+ * Lecteur unique pour toute une partie : l'iframe est créé au premier
+ * `play`, puis chaque manche change seulement de vidéo (`loadVideoById`).
+ * Recréer l'iframe à chaque manche rechargeait tout le lecteur YouTube et
+ * retardait le son de plusieurs secondes.
+ *
+ * Les appels faits pendant la création sont mémorisés : seule la dernière
+ * demande (jouer telle vidéo, ou se taire) est appliquée une fois prêt.
+ */
+export function createReusablePlayer(
+  containerId: string,
+  initialVolume: number,
+  onError?: (code: number) => void,
+): ReusablePlayer {
+  let player: YouTubePlayer | null = null
+  let creating = false
+  let destroyed = false
+  let volume = initialVolume
+  let wanted: { videoId: string; startSeconds: number } | null = null
+
+  function apply() {
+    if (!player || destroyed) return
+    if (wanted) {
+      player.loadVideoById(wanted)
+    } else {
+      player.stopVideo()
+    }
+  }
+
+  return {
+    play(videoId, startSeconds) {
+      if (destroyed) return
+      wanted = { videoId, startSeconds }
+      if (player) {
+        apply()
+        return
+      }
+      if (creating) return
+      creating = true
+      const initial = wanted
+      createHiddenPlayer(containerId, videoId, startSeconds, volume, (code) => onError?.(code))
+        .then((created) => {
+          creating = false
+          if (destroyed) {
+            created.destroy()
+            return
+          }
+          player = created
+          player.setVolume(volume)
+          if (wanted !== initial) apply()
+        })
+        .catch(() => {
+          // Script YouTube injoignable : le prochain `play` retentera.
+          creating = false
+        })
+    },
+    stop() {
+      wanted = null
+      apply()
+    },
+    setVolume(next) {
+      volume = next
+      player?.setVolume(next)
+    },
+    destroy() {
+      destroyed = true
+      wanted = null
+      player?.destroy()
+      player = null
+    },
+  }
 }

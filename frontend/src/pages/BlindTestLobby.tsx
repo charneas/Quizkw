@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { BlindtestSocket } from '../lib/blindtestSocket'
-import { createHiddenPlayer, type YouTubePlayer } from '../lib/youtubePlayer'
+import { createReusablePlayer, type ReusablePlayer } from '../lib/youtubePlayer'
 import { importBlindtestPlaylist } from '../services/api'
 import Scoreboard from '../components/Scoreboard'
 import CopyInviteLinkButton from '../components/CopyInviteLinkButton'
@@ -105,7 +105,10 @@ export default function BlindTestLobby() {
       return 100
     }
   })
-  const playerRef = useRef<YouTubePlayer | null>(null)
+  // Un seul lecteur pour toute la partie (créé au premier round) ; le
+  // morceau qu'il joue sert à attribuer une erreur de lecture au bon round.
+  const playerRef = useRef<ReusablePlayer | null>(null)
+  const playingTrackIdRef = useRef<number | null>(null)
 
   // Retour utilisateur (2026-09-14) : "pouvoir choisir le nombre de rounds"
   // — choix de l'hôte avant de démarrer, envoyé dans `start_game {rounds}`.
@@ -166,45 +169,38 @@ export default function BlindTestLobby() {
   }, [])
 
   useEffect(() => {
-    if (!roundTrack) return
+    // Plus de round (reveal, round annulé, fin de partie) : on coupe le son
+    // sans détruire le lecteur, réutilisé au round suivant.
+    if (!roundTrack) {
+      playingTrackIdRef.current = null
+      playerRef.current?.stop()
+      return
+    }
     // Un vrai geste utilisateur a déjà eu lieu avant cet effet (le clic
     // "Rejoindre" du joueur, ou "Démarrer" côté hôte) — au-delà de ça,
     // l'autoplay reste dépendant du navigateur (cf. Boundaries de la spec,
     // hors scope d'être garanti ici).
-    let cancelled = false
-    let player: YouTubePlayer | null = null
-    const { trackId } = roundTrack
-    const onPlayerError =
-      modeRef.current === 'classic' ? (code: number) => socketRef.current?.sendVideoError(trackId, code) : undefined
-    createHiddenPlayer(playerContainerId, roundTrack.videoId, roundTrack.startSeconds, volume, onPlayerError)
-      .then((createdPlayer) => {
-        if (cancelled) {
-          // Le round a déjà changé / le composant a démonté pendant que la
-          // création se résolvait : ne pas laisser ce lecteur orphelin
-          // continuer à jouer (revue de code).
-          createdPlayer.destroy()
-          return
+    if (!playerRef.current) {
+      playerRef.current = createReusablePlayer(playerContainerId, volume, (code) => {
+        const trackId = playingTrackIdRef.current
+        if (modeRef.current === 'classic' && trackId !== null) {
+          socketRef.current?.sendVideoError(trackId, code)
         }
-        player = createdPlayer
-        playerRef.current = createdPlayer
       })
-      .catch(() => {
-        // Échec de chargement du lecteur : pas de message d'erreur dédié
-        // dans cette story (hors scope), on laisse simplement la vue "round
-        // en cours" affichée sans audio plutôt que de crasher.
-      })
-    return () => {
-      cancelled = true
-      player?.destroy()
-      if (playerRef.current === player) {
-        playerRef.current = null
-      }
     }
+    playingTrackIdRef.current = roundTrack.trackId
+    playerRef.current.play(roundTrack.videoId, roundTrack.startSeconds)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `volume` sert
     // uniquement de valeur initiale à la création : un changement de volume
-    // seul ne doit pas recréer le lecteur (coupure audio), il passe par
-    // `playerRef.current?.setVolume` dans `handleVolumeChange`.
+    // passe par `playerRef.current?.setVolume` dans `handleVolumeChange`.
   }, [roundTrack])
+
+  useEffect(() => {
+    return () => {
+      playerRef.current?.destroy()
+      playerRef.current = null
+    }
+  }, [])
 
   function handleJoin() {
     // Garde contre un double-clic/double-appel avant que le premier socket
@@ -505,8 +501,8 @@ export default function BlindTestLobby() {
 
         {/* Bug corrigé (page blanche en prod, 2026-09-13) : ce conteneur
             n'était monté que pendant `phase === 'round_started'`, alors que
-            le lecteur YouTube lui-même (créé/détruit selon `roundTrack`,
-            pas `phase`) reste actif après la fin du round — React démontait
+            le lecteur YouTube lui-même (vit toute la partie, pas seulement
+            pendant `phase`) reste actif après la fin du round — React démontait
             le conteneur sous les pieds du lecteur encore vivant, et
             `player.destroy()` plantait ensuite sur un noeud DOM déjà
             disparu (`NotFoundError: Failed to execute 'removeChild'`),

@@ -29,7 +29,7 @@ vi.mock('../lib/blindtestSocket', () => ({
 }))
 
 vi.mock('../lib/youtubePlayer', () => ({
-  createHiddenPlayer: vi.fn(() => Promise.resolve({ destroy: vi.fn(), setVolume: vi.fn() })),
+  createReusablePlayer: vi.fn(() => ({ play: vi.fn(), stop: vi.fn(), setVolume: vi.fn(), destroy: vi.fn() })),
 }))
 
 function renderLobby(code = 'ABC123') {

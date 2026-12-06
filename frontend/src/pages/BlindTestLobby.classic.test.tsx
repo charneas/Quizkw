@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import BlindTestLobby from './BlindTestLobby'
 import * as api from '../services/api'
-import { createHiddenPlayer } from '../lib/youtubePlayer'
+import { createReusablePlayer } from '../lib/youtubePlayer'
 import type {
   BlindtestAnswerResultPayload,
   BlindtestClassicRevealPayload,
@@ -46,7 +46,7 @@ vi.mock('../lib/blindtestSocket', () => ({
 }))
 
 vi.mock('../lib/youtubePlayer', () => ({
-  createHiddenPlayer: vi.fn(() => Promise.resolve({ destroy: vi.fn(), setVolume: vi.fn() })),
+  createReusablePlayer: vi.fn(() => ({ play: vi.fn(), stop: vi.fn(), setVolume: vi.fn(), destroy: vi.fn() })),
 }))
 
 function state(extra: Partial<BlindtestGameStatePayload> = {}): BlindtestGameStatePayload {
@@ -258,8 +258,8 @@ describe('BlindTestLobby — round classique', () => {
     joinAs('Alice')
     startRound(7)
 
-    await waitFor(() => expect(createHiddenPlayer).toHaveBeenCalled())
-    const onError = vi.mocked(createHiddenPlayer).mock.calls[0][4]
+    await waitFor(() => expect(createReusablePlayer).toHaveBeenCalled())
+    const onError = vi.mocked(createReusablePlayer).mock.calls[0][2]
     act(() => onError?.(150))
 
     expect(socketMock.sendVideoError).toHaveBeenCalledWith(7, 150)
