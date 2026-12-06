@@ -66,6 +66,7 @@ def client(engine, monkeypatch):
     played_tracks_store._played.clear()
     classic_round_store._rounds.clear()
     main_blindtest._rounds_target.clear()
+    main_blindtest._voided_rounds.clear()
 
 
 @pytest.fixture
@@ -762,6 +763,59 @@ class TestVideoError:
             ws.send_json({"type": "video_error", "payload": {"track_id": payload["trackId"] + 1000}})
             _until(ws, "reveal", seen)
             assert not [msg for msg in seen if msg["type"] == "round_voided"]
+        finally:
+            ws.__exit__(None, None, None)
+
+
+class TestRoundProgress:
+    """Compteur "Titre 3 / 15" porté par chaque `game_state` de partie."""
+
+    @staticmethod
+    def _round_state(ws, seen):
+        _until(ws, "round_started", seen)
+        states = [m["payload"] for m in seen if m["type"] == "game_state" and m["payload"]["phase"] == "round_started"]
+        return states[-1]
+
+    def test_lobby_has_no_counter(self, client, preset):
+        code = _create_classic(client)
+        ws = client.websocket_connect(f"/blindtest/games/{code}/ws")
+        ws.__enter__()
+        try:
+            ws.send_json({"type": "join", "payload": {"pseudo": "Alice"}})
+            state = _until(ws, "game_state")["payload"]
+            assert "round" not in state
+            assert "total_rounds" not in state
+        finally:
+            ws.__exit__(None, None, None)
+
+    def test_each_round_gives_its_number_and_the_total(self, client, preset):
+        code = _create_classic(client)
+        ws = _join(client, code, "Alice")
+        try:
+            _select_preset(client, code, preset)
+            seen = []
+            ws.send_json({"type": "start_game", "payload": {"rounds": 10}})
+            first = self._round_state(ws, seen)
+            assert (first["round"], first["total_rounds"]) == (1, 10)
+
+            seen = []
+            second = self._round_state(ws, seen)
+            assert (second["round"], second["total_rounds"]) == (2, 10)
+        finally:
+            ws.__exit__(None, None, None)
+
+    def test_voided_round_does_not_move_the_counter(self, client, preset):
+        code = _create_classic(client)
+        ws = _join(client, code, "Alice")
+        try:
+            _select_preset(client, code, preset)
+            payload = _start(ws, rounds=10)
+            ws.send_json({"type": "video_error", "payload": {"track_id": payload["trackId"]}})
+            _until(ws, "round_voided")
+
+            seen = []
+            replacement = self._round_state(ws, seen)
+            assert (replacement["round"], replacement["total_rounds"]) == (1, 10)
         finally:
             ws.__exit__(None, None, None)
 

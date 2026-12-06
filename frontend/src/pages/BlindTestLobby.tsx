@@ -88,6 +88,9 @@ export default function BlindTestLobby() {
   // (le serveur ignore une devinette arrivée au round suivant). État séparé
   // de `roundTrack`, qui est remis à `null` dès le reveal.
   const [currentTrackId, setCurrentTrackId] = useState<number | null>(null)
+  // "Titre 3 / 15" : poussé par chaque `game_state` de partie, effacé en
+  // lobby et en fin de partie (le serveur ne l'envoie plus).
+  const [roundProgress, setRoundProgress] = useState<{ round: number; total: number } | null>(null)
   const playerContainerId = 'blindtest-hidden-player'
 
   // Retour utilisateur (2026-09-14) : "pouvoir baisser le son de la page" —
@@ -226,6 +229,11 @@ export default function BlindTestLobby() {
         setPlayers(payload.players)
         setPhase(payload.phase)
         setHostPseudo(payload.host_pseudo)
+        if (typeof payload.round === 'number' && typeof payload.total_rounds === 'number') {
+          setRoundProgress({ round: payload.round, total: payload.total_rounds })
+        } else if (payload.phase === 'lobby' || payload.phase === 'ended') {
+          setRoundProgress(null)
+        }
         const nextMode = payload.mode ?? 'owner'
         modeRef.current = nextMode
         setMode(nextMode)
@@ -521,6 +529,11 @@ export default function BlindTestLobby() {
             (round_started/reveal/next_round), jamais en `lobby` ni `ended`. */}
         {joined && phase !== 'lobby' && phase !== 'ended' && (
           <div className="flex items-center gap-2">
+            {roundProgress && (
+              <span className="text-sm font-semibold text-accent shrink-0 mr-2" aria-live="polite">
+                Titre {roundProgress.round} / {roundProgress.total}
+              </span>
+            )}
             <label htmlFor="blindtest-volume" className="text-text-muted text-sm shrink-0">
               🔊 Volume
             </label>

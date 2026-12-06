@@ -254,6 +254,15 @@ describe('BlindTestLobby — round classique', () => {
     expect(screen.getByRole('timer')).toHaveTextContent('5')
   })
 
+  it('affiche le numéro du titre en cours et le retire en fin de partie', () => {
+    joinAs('Bob')
+    act(() => socketMock.handlers.onGameState?.(state({ phase: 'round_started', round: 3, total_rounds: 10 })))
+    expect(screen.getByText('Titre 3 / 10')).toBeInTheDocument()
+
+    act(() => socketMock.handlers.onGameState?.(state({ phase: 'ended', final_scores: {} })))
+    expect(screen.queryByText(/Titre \d+ \/ \d+/)).not.toBeInTheDocument()
+  })
+
   it('signale au serveur une vidéo que le lecteur refuse de jouer', async () => {
     joinAs('Alice')
     startRound(7)

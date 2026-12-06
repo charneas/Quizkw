@@ -389,6 +389,10 @@ export interface BlindtestGameStatePayload {
   // quand `phase === "round_started"` : permet à un joignant en cours de
   // round de deviner sans avoir reçu le `round_started`.
   track_id?: number
+  // Titre en cours et nombre de titres prévus ("Titre 3 / 15"), présents
+  // pendant la partie à partir du premier tirage, absents en lobby et en fin.
+  round?: number
+  total_rounds?: number
 }
 
 // Story 2.4 : payload de `round_started`, poussé par le serveur au host

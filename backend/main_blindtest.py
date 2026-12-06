@@ -74,6 +74,24 @@ def _get_rounds_target(game_id: int) -> int:
     return _rounds_target.get(game_id, DEFAULT_ROUNDS_PER_GAME)
 
 
+# `{game_id: nombre_de_rounds_annulés}` : un round annulé (vidéo bloquée)
+# compte dans `played_tracks_store` et rallonge `_rounds_target` d'un titre.
+# On le retire des deux pour que le compteur affiché aux joueurs ne saute pas.
+_voided_rounds: dict[int, int] = {}
+
+
+def _round_progress(game: Game) -> dict:
+    """Numéro du titre en cours et nombre de titres prévus, pour l'affichage
+    "Titre 3 / 15". Vide hors partie (lobby, fin) ou avant le premier tirage."""
+    if game.phase in ("lobby", "ended"):
+        return {}
+    voided = _voided_rounds.get(game.id, 0)
+    current = played_tracks_store.count(game.id) - voided
+    if current <= 0:
+        return {}
+    return {"round": current, "total_rounds": _get_rounds_target(game.id) - voided}
+
+
 # Retour utilisateur (2026-09-14) : un offset de départ tiré sur toute la
 # durée du morceau pouvait démarrer à quelques secondes de la fin (silence,
 # fade-out, générique) — l'extrait doit rester "de la musique" jusqu'au bout.
@@ -676,7 +694,7 @@ def _has_unplayed_track(db: Session, game: Game) -> bool:
 
 
 def _game_state_extra(game: Game) -> dict:
-    return {"phase": game.phase, "host_pseudo": game.host_pseudo, "mode": game.mode}
+    return {"phase": game.phase, "host_pseudo": game.host_pseudo, "mode": game.mode, **_round_progress(game)}
 
 
 def _round_payload(game: Game, track: Track, start_seconds: int) -> dict:
@@ -761,6 +779,7 @@ def _handle_start_game(db: Session, game: Game, requesting_pseudo: str, payload:
         _rounds_target[game.id] = min(rounds, _classic_playable_count(db, game))
     elif isinstance(rounds, int) and not isinstance(rounds, bool) and MIN_ROUNDS_PER_GAME <= rounds <= MAX_ROUNDS_PER_GAME:
         _rounds_target[game.id] = rounds
+    _voided_rounds.pop(game.id, None)
 
     track = _draw_eligible_track(db, game)
     if track is None:
@@ -1331,6 +1350,7 @@ async def _handle_video_error(db: Session, game: Game, pseudo: str, payload: dic
     for player, finds in voided.finds.items():
         score_store.add(game.id, player, -_classic_round_points(finds))
     _rounds_target[game.id] = _get_rounds_target(game.id) + 1
+    _voided_rounds[game.id] = _voided_rounds.get(game.id, 0) + 1
 
     code = payload.get("code")
     logger.warning(
