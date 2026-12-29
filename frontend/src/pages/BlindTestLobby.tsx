@@ -9,6 +9,7 @@ import ClassicLobbyPanel from '../components/ClassicLobbyPanel'
 import ClassicReveal from '../components/ClassicReveal'
 import ClassicRound from '../components/ClassicRound'
 import FoundBadges from '../components/FoundBadges'
+import OwnerReveal from '../components/OwnerReveal'
 import type {
   BlindtestClassicRevealPayload,
   BlindtestFoundByPlayer,
@@ -137,22 +138,18 @@ export default function BlindTestLobby() {
   }
 
   // Story 2.5 : sélection multiple locale pour la devinette du round en
-  // cours — remise à zéro à chaque nouveau round (`roundTrack` change).
+  // cours — remise à zéro à chaque `round_started`.
   const [selectedPlayers, setSelectedPlayers] = useState<string[]>([])
 
   // Story 2.6 : reveal (propriétaire réel + score cumulatif de chaque
-  // joueur présent) reçu à la clôture du round — remis à `null` à chaque
-  // nouveau round tiré (`roundTrack` change), avant qu'un éventuel nouveau
-  // `reveal` n'arrive pour ce round-là.
+  // joueur présent) reçu à la clôture du round. Effacé quand la suite arrive
+  // (`next_round`, `round_started`, retour au lobby), jamais sur un changement
+  // de `roundTrack` : celui-ci passe à `null` dès le reveal pour couper le
+  // son, ce qui effaçait la révélation à l'instant même où elle arrivait.
   const [reveal, setReveal] = useState<BlindtestRevealPayload | null>(null)
-
-  // Retour utilisateur (2026-09-14) : compteur incrémenté à chaque `reveal`
-  // reçu, utilisé comme clé d'animation du delta de score (`+2`/`-1`) —
-  // remplace `roundTrack?.videoId` (devenu `null` dès le reveal pour couper
-  // l'audio, cf. `onReveal` ci-dessous) qui faisait collisionner la clé
-  // React sur chaque reveal et empêchait l'animation de rejouer (plus
-  // aucune évolution visible des scores entre deux chansons).
-  const [revealSeq, setRevealSeq] = useState(0)
+  // Chanson du dernier round, encore affichée au reveal (`roundTrack` est
+  // alors déjà `null`).
+  const [lastSong, setLastSong] = useState<{ title?: string; artist?: string } | null>(null)
 
   // Story 2.7 : classement final cumulatif, poussé dans `game_state` une
   // fois `phase === "ended"` — état terminal permanent (jamais remis à
@@ -164,11 +161,6 @@ export default function BlindTestLobby() {
   // mis à jour depuis chaque `game_state` — affiché en permanence pendant
   // le round (`round_started`), pas seulement au reveal/ended.
   const [scores, setScores] = useState<Record<string, number>>({})
-
-  useEffect(() => {
-    setSelectedPlayers([])
-    setReveal(null)
-  }, [roundTrack])
 
   useEffect(() => {
     return () => {
@@ -242,6 +234,9 @@ export default function BlindTestLobby() {
         const nextMode = payload.mode ?? 'owner'
         modeRef.current = nextMode
         setMode(nextMode)
+        if (payload.phase === 'lobby' || payload.phase === 'next_round') {
+          setReveal(null)
+        }
         if (payload.phase === 'lobby') {
           setClassicReveal(null)
           setRoundVoided(false)
@@ -276,6 +271,9 @@ export default function BlindTestLobby() {
       },
       onRoundStarted: (payload) => {
         setCurrentTrackId(payload.trackId)
+        setSelectedPlayers([])
+        setReveal(null)
+        setLastSong({ title: payload.title, artist: payload.artist })
         setRoundTrack({
           videoId: payload.videoId,
           startSeconds: payload.startSeconds,
@@ -325,7 +323,7 @@ export default function BlindTestLobby() {
           return
         }
         setReveal(payload)
-        setRevealSeq((seq) => seq + 1)
+        setScores(payload.scores)
         // Retour utilisateur (2026-09-14) : "laisser un peu de temps entre 2
         // musiques" — sans ceci, le lecteur du round qui vient de se
         // terminer continuait de jouer par-dessus l'écran de reveal jusqu'à
@@ -615,55 +613,7 @@ export default function BlindTestLobby() {
           // informatif, aucune action joueur possible ici (NFR5).
           <p className="text-text-muted">Round suivant...</p>
         ) : reveal ? (
-          <div className="space-y-4">
-            <p className="text-text-muted">
-              Le morceau avait été importé par{' '}
-              {(reveal.owner_pseudos ?? [reveal.owner_pseudo]).map((owner, index, owners) => (
-                <span key={owner}>
-                  {index > 0 && (index === owners.length - 1 ? ' et ' : ', ')}
-                  <strong>{owner}</strong>
-                </span>
-              ))}
-              .
-            </p>
-            <div className="space-y-2">
-              <p className="text-text-muted">Scores cumulés :</p>
-              <ul className="space-y-1">
-                {Object.entries(reveal.scores)
-                  .sort(([, a], [, b]) => b - a)
-                  .map(([playerPseudo, score]) => {
-                    // Optional-chaining défensif (revue de code) : un payload
-                    // `reveal` sans `deltas` (nice-to-have, ne doit jamais faire
-                    // planter l'écran) dégrade silencieusement à 0 plutôt que de
-                    // lever une TypeError sur un accès direct.
-                    const delta = reveal.deltas?.[playerPseudo] ?? 0
-                    return (
-                      <li key={playerPseudo} className="card px-3 py-2 flex justify-between items-center">
-                        <span>{playerPseudo}</span>
-                        <span className="flex items-center gap-2">
-                          {/* Story 5 (spec-blindtest-integration-ui, nice-to-have) :
-                              clé basée sur `revealSeq` (compteur incrémenté à
-                              chaque reveal, cf. plus haut) plutôt que sur
-                              `delta` — deux rounds consécutifs avec le même
-                              delta (ex: 0 puis 0) ne rejoueraient pas
-                              l'animation `.animate-fade-in` sinon (déjà
-                              respectueuse de prefers-reduced-motion). */}
-                          <span
-                            key={`${playerPseudo}-${revealSeq}`}
-                            className={`animate-fade-in text-sm font-semibold ${
-                              delta > 0 ? 'text-success' : delta < 0 ? 'text-danger' : 'text-text-muted'
-                            }`}
-                          >
-                            {delta > 0 ? `+${delta}` : delta}
-                          </span>
-                          <span>{score}</span>
-                        </span>
-                      </li>
-                    )
-                  })}
-              </ul>
-            </div>
-          </div>
+          <OwnerReveal reveal={reveal} track={lastSong} myPseudo={pseudo.trim()} />
         ) : phase === 'round_started' ? (
           <div className="space-y-4 lg:space-y-0 lg:grid lg:grid-cols-2 lg:gap-6 lg:items-start">
             <div className="space-y-4">
